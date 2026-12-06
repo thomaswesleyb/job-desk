@@ -31,7 +31,7 @@ const state = {
 };
 let saveChain = Promise.resolve();
 
-// ---------- colours for Plotly (it can't read CSS light-dark()) ----------
+// ---------- colours for Plotly (it can't read CSS variables) ----------
 const probe = document.createElement("span");
 probe.hidden = true;
 document.body.append(probe);
@@ -150,7 +150,7 @@ function postingItem(job, soonDays) {
   const badges = [job.new ? "New" : "", job.track === "student" ? "Student path" : ""].filter(Boolean)
     .map((b) => `<span class="badge">${b}</span>`).join("");
   return `<li class="${left <= soonDays ? "soon" : ""}">
-    <div class="closes"><b>${fmtDate(localDate(job.closeDate))}</b><span>${left === 0 ? "closes today" : `${left} days left`}</span></div>
+    <div class="closes"><b>${fmtDate(localDate(job.closeDate))}</b><span>${left === 0 ? "closes today" : left === 1 ? "1 day left" : `${left} days left`}</span></div>
     <div>${title}<span class="meta">${esc(job.organization)}</span>
       <span class="meta">${esc([job.grade, job.pay, job.location].filter(Boolean).join(" · "))}</span>
       <span class="meta">${badges}Match score ${esc(job.score)}</span></div>
@@ -199,7 +199,7 @@ function renderUsajobs() {
     .toSorted((a, b) => a.closeDate.localeCompare(b.closeDate) || b.score - a.score);
   const hidden = open.filter(handled).length;
   $("usa-note").textContent = `${jobs.length} USAJOBS matches from job-puller, pulled ${fmtDate(localDate(data.generated))}`
-    + `${hidden ? ` (${hidden} applied or marked not relevant are hidden)` : ""}. Red: closes within ${data.closingSoonDays} days.`;
+    + `${hidden ? ` (${hidden} applied or marked not relevant are hidden)` : ""}. Blue: closes within ${data.closingSoonDays} days.`;
   $("usa").innerHTML = jobs.length ? jobs.map((j) => postingItem(j, data.closingSoonDays)).join("")
     : `<li class="empty">No open matches on this hiring path.</li>`;
 }
@@ -210,7 +210,7 @@ function chartLayout(extra) {
   const rule = css("--rule");
   return {
     paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", showlegend: false,
-    font: { family: "Libre Franklin, system-ui, sans-serif", color: ink2, size: 13 },
+    font: { family: "Inter, system-ui, sans-serif", color: ink2, size: 13 },
     margin: { l: 48, r: 16, t: 16, b: 40 }, hoverlabel: { bgcolor: css("--card"), font: { color: css("--ink") } },
     xaxis: { showgrid: false, linecolor: rule, tickformat: "%b", dtick: "M1" },
     yaxis: { gridcolor: rule, zeroline: false }, ...extra,
@@ -238,15 +238,16 @@ function drawSankey(apps) {
   add("2nd round", "Ended after 2nd round", second);
   const names = [...new Set(flows.flatMap(([a, b]) => [a, b]))];
   const sum = (pick, n) => flows.filter((f) => f[pick] === n).reduce((s, f) => s + f[2], 0);
-  const color = (n) => (TRACK_VAR[n] ? css(TRACK_VAR[n]) : n === "Offer" ? css("--good")
-    : n === "1st round" || n === "2nd round" ? css("--accent") : n === "Applied" ? css("--ink") : css("--muted"));
+  // Only the tracks get hues; outcomes are grays that brighten toward an offer (every node is labelled).
+  const color = (n) => (TRACK_VAR[n] ? css(TRACK_VAR[n]) : n === "Offer" ? css("--ink")
+    : n === "1st round" || n === "2nd round" ? css("--round") : n === "Applied" ? css("--ink2") : css("--muted"));
   window.Plotly.react("sankey", [{
     type: "sankey", arrangement: "snap",
     node: { label: names.map((n) => `${n} (${sum(1, n) || sum(0, n)})`), color: names.map(color), pad: 16, thickness: 14,
       line: { width: 0 }, hovertemplate: "%{label}<extra></extra>" },
     link: { source: flows.map((f) => names.indexOf(f[0])), target: flows.map((f) => names.indexOf(f[1])), value: flows.map((f) => f[2]),
-      color: "rgba(140,120,115,0.28)", hovertemplate: "%{source.label} → %{target.label}: %{value}<extra></extra>" },
-  }], chartLayout({ margin: { l: 8, r: 8, t: 8, b: 8 }, font: { family: "Libre Franklin, system-ui, sans-serif", color: css("--ink"), size: 13 } }), plotConfig);
+      color: "rgba(100,116,139,0.22)", hovertemplate: "%{source.label} → %{target.label}: %{value}<extra></extra>" },
+  }], chartLayout({ margin: { l: 8, r: 8, t: 8, b: 8 }, font: { family: "Inter, system-ui, sans-serif", color: css("--ink"), size: 13 } }), plotConfig);
 }
 
 function drawMix(apps) {
@@ -923,8 +924,6 @@ $("tasks").addEventListener("click", (ev) => {
   persistState();
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && google.isSignedIn()) loadSheet(false); });
-new MutationObserver(drawCharts).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawCharts);
 window.addEventListener("load", drawCharts);
 new MutationObserver(() => {
   for (const cell of document.querySelectorAll(".stack td:not([data-l])")) {
