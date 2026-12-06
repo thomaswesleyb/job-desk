@@ -9,3 +9,7 @@ export const SHEET_ID = "1xq2D22Txroa63NJOm0kAp9vS84xwMBS8rxtjEozVoBU";
 // The Drive file the daily workflow writes federal postings to: https://drive.google.com/file/d/<ID>/view
 // Leave empty to use only a local site/usajobs.json. See README.md → "Federal postings in Drive".
 export const USAJOBS_FILE_ID = "1NfvQ4la6e5cx_DLuUB0mNdKkhceONKJc";
+
+// The Drive file the daily workflow writes the day's news to, shown in the News tab.
+// Leave empty to hide that section. See README.md → "Daily email".
+export const NEWS_FILE_ID = "1f7QZ7xfqijSdjdNUsCtZN1Fgc9JPyuQm";

@@ -1,8 +1,8 @@
-import { CLIENT_ID, SHEET_ID, USAJOBS_FILE_ID } from "./config.js";
+import { CLIENT_ID, NEWS_FILE_ID, SHEET_ID, USAJOBS_FILE_ID } from "./config.js";
 import {
   GOV, NOT_RELEVANT_HEADER, NOT_RELEVANT_REASONS, NOT_RELEVANT_TAB, NO_REASON, RESEARCH, STARTING_TOPICS, TECH,
   TOPICS_HEADER, TOPICS_TAB, TRACKS, appliedRow, followUps, isInSheet, isJobEvent, isPostingsFile, likelyApplications,
-  missingColumns, newestPostings, notRelevantRow, rate, toApps, topicProblem, topicRows,
+  missingColumns, newestPostings, newsView, notRelevantRow, rate, toApps, topicProblem, topicRows,
 } from "./data.js";
 import * as google from "./google.js";
 
@@ -27,6 +27,7 @@ const state = {
   apps: [], sheetName: "", modified: "", events: null, tasks: [], stateLoaded: false, usajobs: null, usajobsError: "",
   canFetch: false, tabs: null, dismissed: new Set(), justApplied: new Set(), busy: new Set(), askingCoverLetter: null,
   matchedPostings: new Set(), matchPrompt: null, topics: null, topicsTabId: null, topicsBusy: false,
+  news: null,
 };
 let saveChain = Promise.resolve();
 
@@ -507,7 +508,7 @@ async function signIn() {
   $("src").innerHTML = `<span class="dot"></span>Reading your sheet…`;
   renderTopics();
   await Promise.all([
-    loadSheet(true), loadCalendar(), loadAppState(), loadDismissed(), loadUsajobs(), onNews() ? loadTopics() : null,
+    loadSheet(true), loadCalendar(), loadAppState(), loadDismissed(), loadUsajobs(), onNews() ? loadTopics() : null, onNews() ? loadNews() : null,
   ]);
   startPolling();
 }
@@ -603,6 +604,56 @@ const TOPIC_ACTIONS = {
   }),
 };
 
+// ---------- today's news ----------
+const tags = (items) => items.map((t) => ` · ${esc(t)}`).join("");
+const link = (url, label) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label);
+
+function articleItem(a) {
+  return `<li><div><span class="kicker">${esc(a.source)}${tags(a.focus)}</span>
+    <span class="headline">${link(a.url, esc(a.title))}</span>
+    <p>${esc(a.paragraph)}${a.fromFeedSummary ? ` <span class="note">(summary from feed)</span>` : ""}</p></div></li>`;
+}
+
+function datasetItem(d) {
+  const chart = d.chart
+    ? `<img src="${esc(d.chart)}" alt="Preliminary chart. ${esc(d.chartCaption)}"><span class="note">Preliminary chart, built automatically: ${esc(d.chartCaption)}</span>`
+    : `<span class="note">No chart: no downloadable table that could be plotted.</span>`;
+  return `<li><div><span class="kicker">${esc(d.publisher)} via ${esc(d.source)}${tags(d.topics)}${tags(d.focus)}</span>
+    <span class="headline">${link(d.url, esc(d.title))}</span><div class="chart">${chart}</div></div></li>`;
+}
+
+function renderNews() {
+  $("news-today").hidden = !NEWS_FILE_ID || !google.isSignedIn();
+  const view = state.news;
+  if (!view) { $("news").innerHTML = ""; return; }
+  const day = new Date(`${view.day}T12:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  $("news-title").textContent = `News for ${day}`;
+  const sections = view.sections.map((s) => `<h3>${esc(s.topic)}</h3>
+    <ul class="list articles">${s.articles.map(articleItem).join("") || `<li class="empty">Nothing relevant today.</li>`}</ul>`);
+  const datasets = `<h3>New datasets</h3><ul class="list articles">${view.datasets.map(datasetItem).join("")
+    || `<li class="empty">No relevant datasets were released today.</li>`}</ul>`;
+  const failures = view.failures.length
+    ? `<details><summary>Problems in that run (${view.failures.length})</summary><ul class="note">${view.failures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></details>` : "";
+  $("news").innerHTML = (sections.join("") || `<p class="empty">No topics were ready for that run.</p>`) + datasets + failures;
+}
+
+async function loadNews() {
+  if (!NEWS_FILE_ID || !google.isSignedIn()) return;
+  try {
+    const view = newsView(await google.driveJson(NEWS_FILE_ID));
+    if (!view) {
+      state.news = null;
+      msg("news-msg", "No news yet: it appears here after the next daily run.");
+    } else {
+      state.news = view;
+      msg("news-msg", "");
+    }
+  } catch (err) {
+    handleError(err, "news-msg");
+  }
+  renderNews();
+}
+
 function showView() {
   const news = onNews();
   $("view-dashboard").hidden = news;
@@ -613,7 +664,9 @@ function showView() {
     else $(id).removeAttribute("aria-current");
   }
   renderTopics();
+  renderNews();
   if (news && google.isSignedIn() && !state.topics && !state.topicsBusy) loadTopics();
+  if (news && google.isSignedIn() && !state.news) loadNews();
   if (!news) drawCharts();
 }
 
@@ -624,19 +677,20 @@ $("signout").addEventListener("click", () => {
   Object.assign(state, {
     apps: [], events: null, tasks: [], stateLoaded: false, modified: "", tabs: null, dismissed: new Set(),
     justApplied: new Set(), askingCoverLetter: null, matchedPostings: new Set(), matchPrompt: null, topics: null,
-    topicsTabId: null,
+    topicsTabId: null, news: null,
   });
   clearInterval(sheetTimer);
   clearInterval(calTimer);
   setSignedIn(false);
   renderAll();
   renderTopics();
+  renderNews();
   loadUsajobs();
   for (const id of ["sankey", "mix", "rate"]) window.Plotly?.purge(id);
 });
 $("refresh").addEventListener("click", () => {
   loadSheet(true); loadCalendar(); loadUsajobs();
-  if (onNews()) loadTopics();
+  if (onNews()) { loadTopics(); loadNews(); }
 });
 window.addEventListener("hashchange", showView);
 $("topic-add").addEventListener("submit", (ev) => {

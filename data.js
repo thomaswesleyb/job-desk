@@ -389,3 +389,33 @@ export function topicProblem(name, topics) {
   if (topics.some((t) => t.name.toLowerCase() === clean.toLowerCase())) return `“${clean}” is already a topic.`;
   return "";
 }
+
+const httpsOrEmpty = (url) => (typeof url === "string" && url.startsWith("https://") ? url : "");
+const text = (value) => (typeof value === "string" ? value : "");
+const texts = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string") : []);
+const PNG_DATA = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
+
+/**
+ * The daily run's news file (news.json in Drive), cleaned for display: links only if https,
+ * charts only if PNG data URIs. Returns null if it isn't a news file.
+ */
+export function newsView(data) {
+  if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(text(data.day)) || !Array.isArray(data.sections)) return null;
+  const article = (a) => ({
+    title: text(a?.title), url: httpsOrEmpty(a?.url), paragraph: text(a?.paragraph), source: text(a?.source),
+    focus: texts(a?.focus), fromFeedSummary: a?.fromFeedSummary === true,
+  });
+  const dataset = (d) => ({
+    title: text(d?.title), url: httpsOrEmpty(d?.url), publisher: text(d?.publisher), source: text(d?.source),
+    topics: texts(d?.topics), focus: texts(d?.focus),
+    chart: PNG_DATA.test(text(d?.chart)) ? d.chart : "", chartCaption: text(d?.chartCaption),
+  });
+  return {
+    day: data.day,
+    sections: data.sections.map((s) => ({
+      topic: text(s?.topic), articles: (Array.isArray(s?.articles) ? s.articles : []).map(article).filter((a) => a.title),
+    })),
+    datasets: (Array.isArray(data.datasets) ? data.datasets : []).map(dataset).filter((d) => d.title),
+    failures: texts(data.failures),
+  };
+}
