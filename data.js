@@ -280,3 +280,112 @@ export function likelyApplications(posting, apps, minOverlap = 0.6) {
     .sort((m, n) => n.overlap - m.overlap)
     .map((m) => m.app);
 }
+
+// ---------- daily email ----------
+
+export const FOLLOW_UP_DAYS = 21;
+export const INTERVIEW_DAYS = 4;
+const DEADLINE_EVENT = /deadline|\bdue\b/i;
+
+const isoDay = (date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const eventStart = (event) =>
+  event.start?.dateTime ? new Date(event.start.dateTime) : event.start?.date ? new Date(`${event.start.date}T00:00`) : null;
+const byKey = (key) => (a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0);
+
+function sortedBy(items, key) {
+  const copy = [...items];
+  // oxlint-disable-next-line unicorn/no-array-sort -- sorts a copy; tests run on Node 18, which lacks toSorted()
+  copy.sort(byKey(key));
+  return copy;
+}
+
+function briefEvent(event, start) {
+  return {
+    start: event.start.dateTime || event.start.date,
+    allDay: !event.start.dateTime,
+    title: event.summary || "(no title)",
+    location: event.location || "",
+    url: typeof event.htmlLink === "string" && event.htmlLink.startsWith("https://") ? event.htmlLink : "",
+    day: isoDay(start),
+  };
+}
+
+function briefPosting(job) {
+  const url = typeof job.url === "string" && job.url.startsWith("https://") ? job.url : "";
+  return { title: job.title, organization: job.organization, closeDate: job.closeDate, score: job.score, url };
+}
+
+/**
+ * What the daily email says about the job search, as plain JSON-ready data.
+ *
+ * `events` are Google Calendar events from today onward; `postings` is job-puller's output (or null);
+ * `dismissed` holds the posting IDs in the Not relevant tab. `today` is local midnight.
+ */
+export function jobBrief({ apps, events, postings, dismissed, today }) {
+  const companies = apps.map((a) => a.company);
+  const interviewEnd = new Date(today.getTime() + INTERVIEW_DAYS * DAY_MS);
+  const soonDays = postings?.closingSoonDays ?? 7;
+  const deadlineEnd = new Date(today.getTime() + (soonDays + 1) * DAY_MS);
+  const interviews = [];
+  const deadlines = [];
+  for (const event of events) {
+    const start = eventStart(event);
+    if (!start || start < today || !isJobEvent(event, companies)) continue;
+    const isDeadline = DEADLINE_EVENT.test(event.summary || "");
+    if (isDeadline && start < deadlineEnd) deadlines.push({ kind: "calendar", date: isoDay(start), ...briefEvent(event, start) });
+    else if (!isDeadline && start < interviewEnd) interviews.push(briefEvent(event, start));
+  }
+  const open = (postings?.jobs ?? []).filter(
+    (j) => j.closeDate >= isoDay(today) && !dismissed.has(String(j.id)) && !isInSheet(j, apps),
+  );
+  const closingBy = isoDay(new Date(today.getTime() + soonDays * DAY_MS));
+  for (const job of open.filter((j) => j.closeDate <= closingBy)) {
+    deadlines.push({ kind: "usajobs", date: job.closeDate, ...briefPosting(job) });
+  }
+  return {
+    today: isoDay(today),
+    interviewDays: INTERVIEW_DAYS,
+    followUpDays: FOLLOW_UP_DAYS,
+    interviews: sortedBy(interviews, "start"),
+    deadlines: sortedBy(deadlines, "date"),
+    followUps: followUps(apps, FOLLOW_UP_DAYS, today).map((a) => ({
+      company: a.company, title: a.title, quietDays: a.quietDays, applied: isoDay(a.applied),
+    })),
+    newPostings: sortedBy(open.filter((j) => j.new).map(briefPosting), "closeDate"),
+    postingsPulled: postings?.generated ?? null,
+    counts: {
+      applications: apps.length,
+      awaiting: apps.filter((a) => !a.decided).length,
+      inProcess: apps.filter((a) => a.stage === "In process").length,
+    },
+  };
+}
+
+// ---------- news topics ----------
+
+export const TOPICS_TAB = "News topics";
+export const TOPICS_HEADER = ["Topic", "Keywords", "Google News searches", "Keywords generated"];
+/** The aggregator's original regions, used to start the tab. Keywords are "term=weight; …". */
+export const STARTING_TOPICS = [
+  ["Germany", "German*=3; Berlin=2; Bundestag=3; Bundeswehr=3; Bundesbank=3; Merz=3; Scholz=2; AfD=3; CDU=2; SPD=2; Greens=1; Pistorius=3; Deutschland=3; Bavaria*=2; Saxony=2; Thuringia=2", "", ""],
+  ["Balkans", "Balkan*=3; Serb*=3; Belgrade=3; Vučić=3; Vucic=3; Kosovo*=3; Pristina=3; Bosnia*=3; Sarajevo=3; Republika Srpska=3; Dodik=3; Montenegr*=3; Podgorica=3; North Macedonia*=3; Skopje=3; Albania*=3; Tirana=3; Croatia*=2; Zagreb=2; Slovenia*=1; Western Balkans=3", "", ""],
+  ["Russia", "Russia*=3; Kremlin=3; Moscow=3; Putin=3; Lavrov=3; Peskov=2; Medvedev=2; Duma=2; Rosneft=2; Gazprom=2; Belousov=2; Gerasimov=2; St. Petersburg=2", "", ""],
+];
+
+/** Topic rows from the tab's cells (header excluded), with their 1-based sheet row numbers. */
+export function topicRows(cells) {
+  return cells
+    .map((r, i) => ({ row: i + 2, name: String(r[0] ?? "").trim(), keywords: String(r[1] ?? ""), searches: String(r[2] ?? ""), generated: String(r[3] ?? "") }))
+    .filter((t) => t.name);
+}
+
+/** Why a new topic name can't be added, or "" if it can. */
+export function topicProblem(name, topics) {
+  const clean = name.trim();
+  if (!clean) return "Type a topic first.";
+  if (clean.length > 80) return "Keep topics under 80 characters.";
+  if (/[;=]/.test(clean)) return "Topics can't contain ; or =.";
+  if (topics.some((t) => t.name.toLowerCase() === clean.toLowerCase())) return `“${clean}” is already a topic.`;
+  return "";
+}

@@ -21,8 +21,14 @@
     <button class="small" id="signout" type="button" hidden>Sign out</button>
   </div>
   <div id="sheet-msg"></div>
+  <nav class="tabs" aria-label="Views">
+    <a href="#" id="tab-dashboard" aria-current="page">Dashboard</a>
+    <a href="#news" id="tab-news">News</a>
+  </nav>
   <div class="kpis" id="kpis"></div>
 </header>
+
+<main id="view-dashboard">
 
 <section class="band">
   <div class="cols">
@@ -113,6 +119,23 @@
     </ul>
   </details>
 </section>
+
+</main>
+
+<main id="view-news" hidden>
+<section class="band">
+  <h2>News topics for the daily email</h2>
+  <p class="note">Each morning the email lists news on these topics, alongside your job search.
+    Claude suggests keywords and Google News searches for a new topic at the next daily run; they're saved
+    in the <b>News topics</b> tab of your sheet, where you can also edit them by hand.</p>
+  <form class="add topic-add" id="topic-add">
+    <input id="topic-name" placeholder="Add a topic, e.g. Arctic security" aria-label="New topic" required maxlength="80">
+    <button type="submit">Add topic</button>
+  </form>
+  <div id="topic-msg"></div>
+  <ul class="list topics" id="topics"></ul>
+</section>
+</main>
 
 <dialog id="nr-dialog" aria-labelledby="nr-title">
   <form method="dialog">

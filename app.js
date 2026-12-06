@@ -1,8 +1,8 @@
 import { CLIENT_ID, SHEET_ID, USAJOBS_FILE_ID } from "./config.js";
 import {
-  GOV, NOT_RELEVANT_HEADER, NOT_RELEVANT_REASONS, NOT_RELEVANT_TAB, NO_REASON, RESEARCH, TECH, TRACKS, appliedRow, followUps,
-  isInSheet, isJobEvent, isPostingsFile, likelyApplications, missingColumns, newestPostings, notRelevantRow, rate,
-  toApps,
+  GOV, NOT_RELEVANT_HEADER, NOT_RELEVANT_REASONS, NOT_RELEVANT_TAB, NO_REASON, RESEARCH, STARTING_TOPICS, TECH,
+  TOPICS_HEADER, TOPICS_TAB, TRACKS, appliedRow, followUps, isInSheet, isJobEvent, isPostingsFile, likelyApplications,
+  missingColumns, newestPostings, notRelevantRow, rate, toApps, topicProblem, topicRows,
 } from "./data.js";
 import * as google from "./google.js";
 
@@ -26,7 +26,7 @@ const store = {
 const state = {
   apps: [], sheetName: "", modified: "", events: null, tasks: [], stateLoaded: false, usajobs: null, usajobsError: "",
   canFetch: false, tabs: null, dismissed: new Set(), justApplied: new Set(), busy: new Set(), askingCoverLetter: null,
-  matchedPostings: new Set(), matchPrompt: null,
+  matchedPostings: new Set(), matchPrompt: null, topics: null, topicsTabId: null, topicsBusy: false,
 };
 let saveChain = Promise.resolve();
 
@@ -505,8 +505,116 @@ async function signIn() {
   }
   setSignedIn(true);
   $("src").innerHTML = `<span class="dot"></span>Reading your sheet…`;
-  await Promise.all([loadSheet(true), loadCalendar(), loadAppState(), loadDismissed(), loadUsajobs()]);
+  renderTopics();
+  await Promise.all([
+    loadSheet(true), loadCalendar(), loadAppState(), loadDismissed(), loadUsajobs(), onNews() ? loadTopics() : null,
+  ]);
   startPolling();
+}
+
+// ---------- news topics ----------
+const onNews = () => location.hash === "#news";
+
+function topicItem(t) {
+  const terms = t.keywords.split(";").map((k) => k.split("=")[0].trim()).filter(Boolean);
+  const detail = terms.length
+    ? `<span class="kw">${esc(terms.join(", "))}</span>${t.searches ? `<span class="kw">Google News: ${esc(t.searches)}</span>` : ""}`
+    : `<span class="pending">Claude will suggest keywords at the next daily run.</span>`;
+  const regen = terms.length
+    ? `<button class="small" type="button" data-act="regen" data-name="${esc(t.name)}">Regenerate</button>` : "";
+  return `<li><div><span class="name">${esc(t.name)}</span><div class="meta">${detail}</div></div>
+    <div class="acts">${regen}<button class="x" type="button" data-act="remove" data-name="${esc(t.name)}"
+      aria-label="Remove ${esc(t.name)}" title="Remove">×</button></div></li>`;
+}
+
+function renderTopics() {
+  const disabled = !google.isSignedIn() || state.topicsBusy;
+  $("topic-name").disabled = disabled;
+  $("topic-add").querySelector("button").disabled = disabled;
+  if (!google.isSignedIn()) { $("topics").innerHTML = `<li class="empty">Sign in to see and change your topics.</li>`; return; }
+  if (!state.topics) { $("topics").innerHTML = `<li class="empty">Reading the News topics tab…</li>`; return; }
+  $("topics").innerHTML = state.topics.length
+    ? state.topics.map(topicItem).join("")
+    : `<li class="empty">No topics yet. The daily email will skip the news until you add one.</li>`;
+  for (const b of $("topics").querySelectorAll("button")) b.disabled = state.topicsBusy;
+}
+
+/** The News topics tab's numeric ID, creating the tab with the starting topics the first time. */
+async function topicsTabId() {
+  state.tabs = await google.sheetTabs(SHEET_ID);
+  let tab = state.tabs.find((t) => t.title === TOPICS_TAB);
+  if (!tab) {
+    await google.addTab(SHEET_ID, TOPICS_TAB);
+    await google.writeCells(SHEET_ID, TOPICS_TAB, "A1", [TOPICS_HEADER, ...STARTING_TOPICS]);
+    state.tabs = await google.sheetTabs(SHEET_ID);
+    tab = state.tabs.find((t) => t.title === TOPICS_TAB);
+    if (!tab) throw new Error(`Created the “${TOPICS_TAB}” tab but can't find it. Refresh the page.`);
+  }
+  return tab.sheetId;
+}
+
+async function readTopics() {
+  state.topicsTabId = await topicsTabId();
+  state.topics = topicRows(await google.readCells(SHEET_ID, TOPICS_TAB, "A2:D"));
+}
+
+async function withTopics(change) {
+  state.topicsBusy = true;
+  renderTopics();
+  try {
+    await change();
+    msg("topic-msg", "");
+  } catch (err) {
+    handleError(err, "topic-msg");
+  }
+  state.topicsBusy = false;
+  renderTopics();
+}
+
+const loadTopics = () => withTopics(readTopics);
+
+/** Re-read the tab and find the topic again: rows shift if the sheet changed since it was shown. */
+async function currentRow(name) {
+  await readTopics();
+  const topic = state.topics.find((t) => t.name === name);
+  if (!topic) throw new Error(`“${name}” is no longer in the sheet; the list now shows what's there.`);
+  return topic.row;
+}
+
+function addTopic(name) {
+  return withTopics(async () => {
+    await readTopics();
+    const problem = topicProblem(name, state.topics);
+    if (problem) throw new Error(problem);
+    await google.appendRow(SHEET_ID, TOPICS_TAB, [name.trim(), "", "", ""], "RAW");
+    $("topic-name").value = "";
+    await readTopics();
+  });
+}
+
+const TOPIC_ACTIONS = {
+  remove: (name) => withTopics(async () => {
+    await google.deleteRow(SHEET_ID, state.topicsTabId, await currentRow(name));
+    await readTopics();
+  }),
+  regen: (name) => withTopics(async () => {
+    await google.writeCells(SHEET_ID, TOPICS_TAB, `B${await currentRow(name)}`, [["", "", ""]]);
+    await readTopics();
+  }),
+};
+
+function showView() {
+  const news = onNews();
+  $("view-dashboard").hidden = news;
+  $("view-news").hidden = !news;
+  $("kpis").hidden = news;
+  for (const [id, current] of [["tab-dashboard", !news], ["tab-news", news]]) {
+    if (current) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
+  renderTopics();
+  if (news && google.isSignedIn() && !state.topics && !state.topicsBusy) loadTopics();
+  if (!news) drawCharts();
 }
 
 // ---------- events ----------
@@ -515,16 +623,33 @@ $("signout").addEventListener("click", () => {
   google.signOut();
   Object.assign(state, {
     apps: [], events: null, tasks: [], stateLoaded: false, modified: "", tabs: null, dismissed: new Set(),
-    justApplied: new Set(), askingCoverLetter: null, matchedPostings: new Set(), matchPrompt: null,
+    justApplied: new Set(), askingCoverLetter: null, matchedPostings: new Set(), matchPrompt: null, topics: null,
+    topicsTabId: null,
   });
   clearInterval(sheetTimer);
   clearInterval(calTimer);
   setSignedIn(false);
   renderAll();
+  renderTopics();
   loadUsajobs();
   for (const id of ["sankey", "mix", "rate"]) window.Plotly?.purge(id);
 });
-$("refresh").addEventListener("click", () => { loadSheet(true); loadCalendar(); loadUsajobs(); });
+$("refresh").addEventListener("click", () => {
+  loadSheet(true); loadCalendar(); loadUsajobs();
+  if (onNews()) loadTopics();
+});
+window.addEventListener("hashchange", showView);
+$("topic-add").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (!state.topicsBusy) addTopic($("topic-name").value);
+});
+$("topics").addEventListener("click", (ev) => {
+  const button = ev.target.closest("button[data-act]");
+  if (!button || state.topicsBusy) return;
+  const { act, name } = button.dataset;
+  if (act === "remove" && !confirm(`Remove “${name}” from the daily email?`)) return;
+  TOPIC_ACTIONS[act]?.(name);
+});
 $("usa-track").addEventListener("change", renderUsajobs);
 $("usa-fetch").addEventListener("click", fetchPostings);
 function addTaskFor(job) {
@@ -654,6 +779,7 @@ new MutationObserver(() => {
 
 // ---------- start ----------
 renderAll();
+showView();
 loadUsajobs();
 detectFetch();
 if (!CLIENT_ID || !SHEET_ID) {

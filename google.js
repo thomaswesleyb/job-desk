@@ -75,6 +75,12 @@ export function signOut() {
 
 export const isSignedIn = () => Boolean(token) && Date.now() < tokenExpiry;
 
+/** Use an access token obtained elsewhere (the daily workflow gets one for a service account). */
+export function useAccessToken(accessToken, expiresInSeconds) {
+  token = accessToken;
+  tokenExpiry = Date.now() + expiresInSeconds * 1000;
+}
+
 async function request(url, options = {}) {
   if (!isSignedIn()) throw new GoogleError("Your Google session expired. Sign in again.", 401);
   let res;
@@ -113,13 +119,13 @@ export async function driveJson(fileId) {
   }
 }
 
-/** Primary-calendar events between two Dates, recurring events expanded. */
-export async function events(from, to) {
+/** Calendar events between two Dates, recurring events expanded. */
+export async function events(from, to, calendarId = "primary") {
   const q = new URLSearchParams({
     timeMin: from.toISOString(), timeMax: to.toISOString(),
     singleEvents: "true", orderBy: "startTime", maxResults: "100",
   });
-  const res = await request(`${CALENDAR}/calendars/primary/events?${q}`);
+  const res = await request(`${CALENDAR}/calendars/${encodeURIComponent(calendarId)}/events?${q}`);
   return (await res.json()).items || [];
 }
 
@@ -129,7 +135,10 @@ const a1 = (tab, cells) => encodeURIComponent(`'${tab.replaceAll("'", "''")}'!${
 export async function sheetTabs(fileId) {
   const res = await request(`${SHEETS}/${encodeURIComponent(fileId)}?fields=sheets.properties(sheetId,title,index)`);
   const { sheets = [] } = await res.json();
-  return sheets.map((s) => s.properties).toSorted((x, y) => x.index - y.index);
+  const tabs = sheets.map((s) => s.properties);
+  // oxlint-disable-next-line unicorn/no-array-sort -- sorts a fresh array; also runs on Node 18, which lacks toSorted()
+  tabs.sort((x, y) => x.index - y.index);
+  return tabs;
 }
 
 /** Cell values (as displayed) from one tab; [] when the range is empty. */
@@ -153,6 +162,14 @@ export async function appendRow(fileId, tab, row, input) {
 export async function writeCells(fileId, tab, cells, rows) {
   await request(`${SHEETS}/${encodeURIComponent(fileId)}/values/${a1(tab, cells)}?valueInputOption=RAW`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: rows }),
+  });
+}
+
+/** Delete one row (1-based) from the tab with this numeric sheetId. */
+export async function deleteRow(fileId, sheetId, row) {
+  await request(`${SHEETS}/${encodeURIComponent(fileId)}:batchUpdate`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ requests: [{ deleteDimension: { range: { sheetId, dimension: "ROWS", startIndex: row - 1, endIndex: row } } }] }),
   });
 }
 
