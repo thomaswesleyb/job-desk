@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.plot.ly https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; connect-src 'self' https://www.googleapis.com https://sheets.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data:">
+<meta name="referrer" content="no-referrer">
+<title>Job Search Desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="band">
+  <h1>Job search desk</h1>
+  <p class="lede" id="lede">Sign in with Google to read your job search sheet.</p>
+  <div class="status">
+    <span id="src"><span class="dot"></span>Not signed in</span>
+    <button id="signin" type="button">Sign in with Google</button>
+    <button class="small" id="refresh" type="button" hidden>Refresh now</button>
+    <button class="small" id="signout" type="button" hidden>Sign out</button>
+  </div>
+  <div id="sheet-msg"></div>
+  <div class="kpis" id="kpis"></div>
+</header>
+
+<section class="band">
+  <div class="cols">
+    <div>
+      <h3>Follow up</h3>
+      <p class="note">No reply after
+        <select id="days" aria-label="Days without a reply">
+          <option value="14">14 days</option><option value="21" selected>21 days</option><option value="30">30 days</option>
+        </select></p>
+      <ul class="list" id="follow"></ul>
+    </div>
+    <div>
+      <h3>Coming up</h3>
+      <p class="note">Job-related events in the next 30 days, from Google Calendar</p>
+      <div id="cal-msg"></div>
+      <ul class="list" id="cal"></ul>
+    </div>
+    <div>
+      <h3>Tasks</h3>
+      <form class="add" id="add">
+        <input id="task-text" placeholder="Add a task" aria-label="New task" required maxlength="200">
+        <button type="submit">Add</button>
+        <input class="due" id="task-due" type="date" aria-label="Due date (optional)">
+      </form>
+      <div id="task-msg"></div>
+      <ul class="list" id="tasks"></ul>
+      <p class="note">Saved in a hidden app folder in your Google Drive.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="head-row">
+    <div>
+      <h2>Federal postings closing soon</h2>
+      <p class="note" id="usa-note">USAJOBS matches ranked by job-puller against your profile</p>
+    </div>
+    <div class="usa-ctrl">
+    <button class="small" id="usa-fetch" type="button" hidden>Fetch new postings</button>
+    <select id="usa-track" aria-label="Hiring path">
+      <option value="all">All matches</option>
+      <option value="student">Apply now (student)</option>
+      <option value="postgrad">Post-grad target</option>
+    </select>
+    </div>
+  </div>
+  <div id="usa-msg"></div>
+  <div id="usa-action-msg"></div>
+  <ul class="list posts" id="usa"></ul>
+</section>
+
+<section class="band">
+  <h2>Where applications end up</h2>
+  <p class="note">Hover over a flow to see its count. Pending applications have no entry in “1st rd” yet.</p>
+  <div class="fig" id="sankey" style="min-height:440px"></div>
+</section>
+
+<section class="band">
+  <div class="pair">
+    <div>
+      <h2>What you apply for, month by month</h2>
+      <div class="fig" id="mix"></div>
+    </div>
+    <div>
+      <h2>Interview rate over time</h2>
+      <p class="note">Running share of decided applications that reached a first round</p>
+      <div class="fig" id="rate"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <h2>What gets interviews</h2>
+  <p class="note">Share of decided applications that reached a first round. Small groups swing a lot, so check the counts.</p>
+  <div class="bars" id="bars"></div>
+</section>
+
+<section class="band">
+  <h2>All applications</h2>
+  <input id="filter" type="search" placeholder="Filter by company, title or outcome" aria-label="Filter applications" class="filter">
+  <div class="scroll"><table class="stack" id="table"></table></div>
+  <details>
+    <summary>How the sheet is read</summary>
+    <ul class="note">
+      <li><b>Interview</b>: “1st rd” is Y. <b>Pending</b>: “1st rd” is blank. <b>In process</b>: interviewed, with “2nd” and “Offer” still blank. Rates count only decided applications.</li>
+      <li><b>Dates</b> without a year use this year, or last year if that would put them more than a week in the future.</li>
+      <li><b>Track</b>: government means an agency listed by name in <code>data.js</code>, or a full federal agency name (Department of…, …Agency, …Command, U.S.…). Titles containing SE/SWE/FDS/FDE/Engineer/NLP count as engineering. Everything else counts as policy research. A role is <b>Russia-specific</b> if its title says Russia, Europe or Language, or it's at ISW or the Helsinki Commission.</li>
+    </ul>
+  </details>
+</section>
+
+<dialog id="nr-dialog" aria-labelledby="nr-title">
+  <form method="dialog">
+    <h3 id="nr-title">Other reason it isn't relevant</h3>
+    <p class="note" id="nr-job"></p>
+    <label class="note" for="nr-reason">Your reason is saved to the Not relevant tab, to help rank postings better later.</label>
+    <textarea id="nr-reason" required maxlength="500" placeholder="e.g. needs a law degree, wrong location, too senior"></textarea>
+    <div class="acts">
+      <button type="submit" value="cancel" formnovalidate>Cancel</button>
+      <button type="submit" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script defer src="https://cdn.plot.ly/plotly-2.35.2.min.js" integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7" crossorigin="anonymous"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
