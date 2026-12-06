@@ -135,6 +135,18 @@
   <div id="topic-msg"></div>
   <ul class="list topics" id="topics"></ul>
 </section>
+<section class="band">
+  <h2>Congress tracker</h2>
+  <p class="note">Each morning, bills with new actions whose titles match your topics are added here and
+    followed: the email reports their next actions. Add a bill by number to follow it too. The list lives in
+    the <b>Bills</b> tab of your sheet.</p>
+  <form class="add topic-add" id="bill-add">
+    <input id="bill-number" placeholder="Follow a bill, e.g. S. 1234 or H.R. 815" aria-label="Bill number" required maxlength="20">
+    <button type="submit">Follow</button>
+  </form>
+  <div id="bill-msg"></div>
+  <ul class="list topics" id="bills"></ul>
+</section>
 <section class="band" id="news-today">
   <h2 id="news-title">Today's news</h2>
   <p class="note" id="news-note">The news section of the last daily email.</p>

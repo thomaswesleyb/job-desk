@@ -410,8 +410,14 @@ export function newsView(data) {
     topics: texts(d?.topics), focus: texts(d?.focus),
     chart: PNG_DATA.test(text(d?.chart)) ? d.chart : "", chartCaption: text(d?.chartCaption),
   });
+  const bill = (b) => ({
+    label: text(b?.label), title: text(b?.title), url: httpsOrEmpty(b?.url), action: text(b?.action),
+    actionDate: /^\d{4}-\d{2}-\d{2}$/.test(text(b?.actionDate)) ? b.actionDate : "", topics: texts(b?.topics),
+  });
+  const bills = (list) => (Array.isArray(list) ? list.map(bill).filter((b) => b.label && b.title) : []);
   return {
     day: data.day,
+    bills: { updated: bills(data.bills?.updated), new: bills(data.bills?.new) },
     sections: data.sections.map((s) => ({
       topic: text(s?.topic), articles: (Array.isArray(s?.articles) ? s.articles : []).map(article).filter((a) => a.title),
     })),
@@ -419,3 +425,54 @@ export function newsView(data) {
     failures: texts(data.failures),
   };
 }
+
+export const BILLS_TAB = "Bills";
+export const BILLS_HEADER = ["Congress", "Type", "Number", "Title", "Topics", "Latest action", "Action date", "Following", "Added"];
+// Congress.gov bill types: the API's code, how bills are cited, and the congress.gov URL segment.
+const BILL_TYPES = {
+  HR: ["H.R.", "house-bill"], S: ["S.", "senate-bill"],
+  HJRES: ["H.J.Res.", "house-joint-resolution"], SJRES: ["S.J.Res.", "senate-joint-resolution"],
+  HCONRES: ["H.Con.Res.", "house-concurrent-resolution"], SCONRES: ["S.Con.Res.", "senate-concurrent-resolution"],
+  HRES: ["H.Res.", "house-resolution"], SRES: ["S.Res.", "senate-resolution"],
+};
+
+/** The Congress in session on a date; each starts January 3 of an odd year (the 119th in 2025). */
+export function currentCongress(date) {
+  const year = date.getFullYear();
+  const beforeStart = year % 2 === 1 && date.getMonth() === 0 && date.getDate() < 3;
+  return Math.floor((year - (beforeStart ? 1 : 0) - 1789) / 2) + 1;
+}
+
+/** Read "S. 1234", "HR 815" or "h.j.res.5" as a bill in the current Congress; null if it isn't one. */
+export function parseBill(input, today) {
+  const m = /^\s*([a-z.\s]+?)\s*(\d{1,5})\s*$/i.exec(input);
+  const type = m?.[1].replace(/[.\s]/g, "").toUpperCase();
+  if (!m || !BILL_TYPES[type]) return null;
+  return { congress: currentCongress(today), type, number: String(Number(m[2])) };
+}
+
+export const billLabel = (bill) => `${BILL_TYPES[bill.type]?.[0] ?? bill.type} ${bill.number}`;
+
+const ordinal = (n) => {
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  return `${n}${teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" })[n % 10] ?? "th"}`;
+};
+
+/** The bill's page on congress.gov, or "" if the type is unknown. */
+export function billUrl(bill) {
+  const segment = BILL_TYPES[bill.type]?.[1];
+  return segment ? `https://www.congress.gov/bill/${ordinal(Number(bill.congress))}-congress/${segment}/${bill.number}` : "";
+}
+
+/** Rows of the Bills tab (from A2:I) with their 1-based sheet row; rows without a known bill are skipped. */
+export function billRows(cells) {
+  return cells
+    .map((r, i) => {
+      const [congress, type, number, title, topics, action, actionDate, following, added] = BILLS_HEADER.map((_, c) => String(r[c] ?? "").trim());
+      return { row: i + 2, congress, type: type.toUpperCase(), number, title, topics, action, actionDate, following: following.toLowerCase() !== "no", added };
+    })
+    .filter((b) => /^\d+$/.test(b.congress) && BILL_TYPES[b.type] && /^\d+$/.test(b.number));
+}
+
+const sameBill = (a, b) => Number(a.congress) === Number(b.congress) && a.type === b.type && Number(a.number) === Number(b.number);
+export const findBill = (rows, bill) => rows.find((r) => sameBill(r, bill));

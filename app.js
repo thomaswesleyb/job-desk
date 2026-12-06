@@ -1,8 +1,8 @@
 import { CLIENT_ID, NEWS_FILE_ID, SHEET_ID, USAJOBS_FILE_ID } from "./config.js";
 import {
-  GOV, NOT_RELEVANT_HEADER, NOT_RELEVANT_REASONS, NOT_RELEVANT_TAB, NO_REASON, RESEARCH, STARTING_TOPICS, TECH,
+  BILLS_HEADER, BILLS_TAB, GOV, NOT_RELEVANT_HEADER, NOT_RELEVANT_REASONS, NOT_RELEVANT_TAB, NO_REASON, RESEARCH, STARTING_TOPICS, TECH,
   TOPICS_HEADER, TOPICS_TAB, TRACKS, appliedRow, followUps, isInSheet, isJobEvent, isPostingsFile, likelyApplications,
-  missingColumns, newestPostings, newsView, notRelevantRow, rate, toApps, topicProblem, topicRows,
+  billLabel, billRows, billUrl, findBill, missingColumns, newestPostings, newsView, parseBill, notRelevantRow, rate, toApps, topicProblem, topicRows,
 } from "./data.js";
 import * as google from "./google.js";
 
@@ -27,7 +27,7 @@ const state = {
   apps: [], sheetName: "", modified: "", events: null, tasks: [], stateLoaded: false, usajobs: null, usajobsError: "",
   canFetch: false, tabs: null, dismissed: new Set(), justApplied: new Set(), busy: new Set(), askingCoverLetter: null,
   matchedPostings: new Set(), matchPrompt: null, topics: null, topicsTabId: null, topicsBusy: false,
-  news: null,
+  news: null, bills: null, billsBusy: false,
 };
 let saveChain = Promise.resolve();
 
@@ -508,7 +508,7 @@ async function signIn() {
   $("src").innerHTML = `<span class="dot"></span>Reading your sheet…`;
   renderTopics();
   await Promise.all([
-    loadSheet(true), loadCalendar(), loadAppState(), loadDismissed(), loadUsajobs(), onNews() ? loadTopics() : null, onNews() ? loadNews() : null,
+    loadSheet(true), loadCalendar(), loadAppState(), loadDismissed(), loadUsajobs(), onNews() ? loadTopics() : null, onNews() ? loadNews() : null, onNews() ? loadBills() : null,
   ]);
   startPolling();
 }
@@ -604,6 +604,85 @@ const TOPIC_ACTIONS = {
   }),
 };
 
+// ---------- congress tracker ----------
+const isoToday = () => { const d = today(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const billKey = (b) => `${b.congress}-${b.type}-${b.number}`;
+
+function billItem(b) {
+  const title = b.title ? esc(b.title) : `<span class="pending">Title and status arrive with the next daily run.</span>`;
+  const action = b.action ? `<span class="kw">${esc(b.actionDate)}: ${esc(b.action)}</span>` : "";
+  const topics = b.topics ? `<span class="kw">${esc(b.topics)}</span>` : "";
+  return `<li><div><span class="name">${link(billUrl(b), esc(billLabel(b)))}</span> ${title}<div class="meta">${action}${topics}</div></div>
+    <div class="acts"><button class="x" type="button" data-act="unfollow" data-bill="${esc(billKey(b))}"
+      aria-label="Stop following ${esc(billLabel(b))}" title="Stop following">×</button></div></li>`;
+}
+
+function renderBills() {
+  const disabled = !google.isSignedIn() || state.billsBusy;
+  $("bill-number").disabled = disabled;
+  $("bill-add").querySelector("button").disabled = disabled;
+  if (!google.isSignedIn()) { $("bills").innerHTML = `<li class="empty">Sign in to see the bills you follow.</li>`; return; }
+  if (!state.bills) { $("bills").innerHTML = `<li class="empty">Reading the Bills tab…</li>`; return; }
+  const followed = state.bills.filter((b) => b.following);
+  $("bills").innerHTML = followed.length
+    ? followed.map(billItem).join("")
+    : `<li class="empty">No bills yet. Matching bills are added by the daily run, or follow one above.</li>`;
+  for (const b of $("bills").querySelectorAll("button")) b.disabled = state.billsBusy;
+}
+
+async function readBills() {
+  state.tabs = await google.sheetTabs(SHEET_ID);
+  const exists = state.tabs.some((t) => t.title === BILLS_TAB);
+  state.bills = exists ? billRows(await google.readCells(SHEET_ID, BILLS_TAB, "A2:I")) : [];
+  return exists;
+}
+
+async function withBills(change) {
+  state.billsBusy = true;
+  renderBills();
+  try {
+    await change();
+    msg("bill-msg", "");
+  } catch (err) {
+    handleError(err, "bill-msg");
+  }
+  state.billsBusy = false;
+  renderBills();
+}
+
+const loadBills = () => withBills(readBills);
+
+function followBill(text) {
+  return withBills(async () => {
+    const bill = parseBill(text, today());
+    if (!bill) throw new Error("Type a bill number like S. 1234, H.R. 815 or H.J.Res. 5.");
+    const exists = await readBills();
+    const row = findBill(state.bills, bill);
+    if (row?.following) throw new Error(`You already follow ${billLabel(bill)}.`);
+    if (row) {
+      await google.writeCells(SHEET_ID, BILLS_TAB, `H${row.row}`, [["Yes"]]);
+    } else {
+      if (!exists) {
+        await google.addTab(SHEET_ID, BILLS_TAB);
+        await google.writeCells(SHEET_ID, BILLS_TAB, "A1", [BILLS_HEADER]);
+      }
+      await google.appendRow(SHEET_ID, BILLS_TAB, [String(bill.congress), bill.type, bill.number, "", "", "", "", "Yes", isoToday()], "RAW");
+    }
+    $("bill-number").value = "";
+    await readBills();
+  });
+}
+
+function unfollowBill(key) {
+  return withBills(async () => {
+    await readBills();
+    const row = state.bills.find((b) => billKey(b) === key);
+    if (!row) throw new Error("That bill is no longer in the sheet; the list now shows what's there.");
+    await google.writeCells(SHEET_ID, BILLS_TAB, `H${row.row}`, [["No"]]);
+    await readBills();
+  });
+}
+
 // ---------- today's news ----------
 const tags = (items) => items.map((t) => ` · ${esc(t)}`).join("");
 const link = (url, label) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label);
@@ -622,6 +701,20 @@ function datasetItem(d) {
     <span class="headline">${link(d.url, esc(d.title))}</span><div class="chart">${chart}</div></div></li>`;
 }
 
+function newsBillItem(b) {
+  const meta = [b.actionDate && b.action ? `${b.actionDate}: ${b.action}` : b.action, b.topics.join(", ")].filter(Boolean);
+  return `<li><div><span class="kicker">${esc(b.label)}</span><span class="headline">${link(b.url, esc(b.title))}</span>
+    <p>${esc(meta.join(" · "))}</p></div></li>`;
+}
+
+const newsBillList = (title, list) =>
+  (list.length ? `<p class="note">${title}</p><ul class="list articles">${list.map(newsBillItem).join("")}</ul>` : "");
+
+function newsBills(bills) {
+  if (!bills.updated.length && !bills.new.length) return "";
+  return `<h3>Congress</h3>${newsBillList("Bills you follow, with new actions", bills.updated)}${newsBillList("New bills on your topics, now followed", bills.new)}`;
+}
+
 function renderNews() {
   $("news-today").hidden = !NEWS_FILE_ID || !google.isSignedIn();
   const view = state.news;
@@ -634,7 +727,7 @@ function renderNews() {
     || `<li class="empty">No relevant datasets were released today.</li>`}</ul>`;
   const failures = view.failures.length
     ? `<details><summary>Problems in that run (${view.failures.length})</summary><ul class="note">${view.failures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></details>` : "";
-  $("news").innerHTML = (sections.join("") || `<p class="empty">No topics were ready for that run.</p>`) + datasets + failures;
+  $("news").innerHTML = (sections.join("") || `<p class="empty">No topics were ready for that run.</p>`) + newsBills(view.bills) + datasets + failures;
 }
 
 async function loadNews() {
@@ -665,7 +758,9 @@ function showView() {
   }
   renderTopics();
   renderNews();
+  renderBills();
   if (news && google.isSignedIn() && !state.topics && !state.topicsBusy) loadTopics();
+  if (news && google.isSignedIn() && !state.bills && !state.billsBusy) loadBills();
   if (news && google.isSignedIn() && !state.news) loadNews();
   if (!news) drawCharts();
 }
@@ -677,7 +772,7 @@ $("signout").addEventListener("click", () => {
   Object.assign(state, {
     apps: [], events: null, tasks: [], stateLoaded: false, modified: "", tabs: null, dismissed: new Set(),
     justApplied: new Set(), askingCoverLetter: null, matchedPostings: new Set(), matchPrompt: null, topics: null,
-    topicsTabId: null, news: null,
+    topicsTabId: null, news: null, bills: null,
   });
   clearInterval(sheetTimer);
   clearInterval(calTimer);
@@ -685,17 +780,26 @@ $("signout").addEventListener("click", () => {
   renderAll();
   renderTopics();
   renderNews();
+  renderBills();
   loadUsajobs();
   for (const id of ["sankey", "mix", "rate"]) window.Plotly?.purge(id);
 });
 $("refresh").addEventListener("click", () => {
   loadSheet(true); loadCalendar(); loadUsajobs();
-  if (onNews()) { loadTopics(); loadNews(); }
+  if (onNews()) { loadTopics(); loadNews(); loadBills(); }
 });
 window.addEventListener("hashchange", showView);
 $("topic-add").addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (!state.topicsBusy) addTopic($("topic-name").value);
+});
+$("bill-add").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (!state.billsBusy) followBill($("bill-number").value);
+});
+$("bills").addEventListener("click", (ev) => {
+  const button = ev.target.closest("button[data-act=unfollow]");
+  if (button && !state.billsBusy) unfollowBill(button.dataset.bill);
 });
 $("topics").addEventListener("click", (ev) => {
   const button = ev.target.closest("button[data-act]");
